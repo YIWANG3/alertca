@@ -325,6 +325,21 @@ Without Docker, see `deploy/alertca.service` (systemd) or `deploy/ecosystem.conf
 `pm2 start deploy/ecosystem.config.js && pm2 save`). Run only one worker per database: a second
 worker on another machine would record the same sessions twice.
 
+### Updating
+
+The server's copy is a clone of this repository; `.env`, `config.toml`, `data/` and `.venv/`
+stay out of git. Push to `main`, then on the server:
+
+```bash
+cd ~/alertca && git pull --ff-only
+.venv/bin/pip install -r requirements.txt     # only when requirements.txt changed
+pm2 restart alertca-worker alertca-web --update-env   # only when Python changed
+```
+
+Restart only while nothing is recording or rendering: a session is marked done before its
+videos are rendered, so a restart in the middle loses them. Changes to `web/` reach the site
+with `cd deploy/site && npx wrangler deploy` (from any checkout); the server doesn't serve them.
+
 ### Cloudflare (Workers + Tunnel + R2)
 
 The server keeps the worker, the API and the database. Cloudflare serves the site and the
@@ -387,3 +402,8 @@ With a domain later:
   alert puts a busy month at a few dollars. Only windows that pass `gate_score` are looked at.
 - `cameras.ids`: pin favourite cameras instead of auto-picking.
 - `render.fps`: 10-second frames at 24 fps run 240× real time; a 60-minute window gives ~10-15 s.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Camera images belong to ALERTCalifornia / UC San Diego and are
+credited on every video.
