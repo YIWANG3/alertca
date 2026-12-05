@@ -1,0 +1,19 @@
+# systemd unit for running without Docker.
+# Install: copy the repo to /opt/alertca, create a venv there, then
+#   sudo cp deploy/alertca.service /etc/systemd/system/ && sudo systemctl enable --now alertca
+[Unit]
+Description=ALERTCalifornia drama-sky timelapse recorder
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/alertca
+EnvironmentFile=-/opt/alertca/.env
+ExecStart=/opt/alertca/.venv/bin/python -m alertca --config /opt/alertca/config.toml run
+Restart=always
+RestartSec=30
+User=alertca
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>天色</title>
+  <meta name="description" content="山顶防火瞭望摄像头的实时画面，和日出、日落、全天自动剪出的延时回放。">
+  <meta name="theme-color" content="#060607">
+  <script>
+    // theme before first paint: saved choice, else the system's
+    (function () {
+      var t = localStorage.getItem("sky.theme");
+      if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111113'/%3E%3Cpath d='M16 6.5 23.5 25 16 20.6 8.5 25z' fill='%23f2f2f2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <div class="app">
+    <aside class="side" aria-label="导航">
+      <a class="brand" href="#/">
+        <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3.5 18.5 20 12 16.2 5.5 20z"/></svg></span>
+        <span class="brand-t"><b id="brandName">天色</b><small id="brandSub"></small></span>
+      </a>
+      <nav class="snav" aria-label="主导航">
+        <a href="#/" data-nav="live"><span class="ico" data-icon="live"></span><span class="t">实况</span><span class="n" id="nLive"></span></a>
+        <a href="#/replays" data-nav="replays"><span class="ico" data-icon="replays"></span><span class="t">回放</span><span class="n" id="nReplays"></span></a>
+        <a href="#/follows" data-nav="follows"><span class="ico" data-icon="follows"></span><span class="t">关注</span><span class="n" id="nFollows"></span></a>
+      </nav>
+      <section class="ssec" id="places" hidden>
+        <button class="ssec-h" type="button" id="placesToggle" aria-expanded="true" aria-controls="placeList">
+          <span class="ico" data-icon="chevD"></span>地区
+        </button>
+        <ul class="plist" id="placeList"></ul>
+      </section>
+      <div class="side-foot">
+        <p class="sun-clock" id="sunClock" aria-live="polite"></p>
+        <div class="foot-btns">
+          <button class="ib" id="theme" type="button"></button>
+          <button class="ib" id="who" type="button" hidden></button>
+        </div>
+      </div>
+    </aside>
+
+    <main id="main" class="main">
+      <section id="live" class="view live" aria-label="实况">
+        <div class="pane content">
+          <header class="tb" id="liveBar"></header>
+          <div class="stage">
+            <div class="map-wrap">
+              <div id="map" class="map" role="application" aria-label="摄像头地图"></div>
+            </div>
+            <div id="viewer" class="viewer" hidden></div>
+          </div>
+        </div>
+        <aside id="panel" class="pane inspector" aria-label="摄像头"></aside>
+      </section>
+
+      <section id="replays" class="view replays" aria-label="回放" hidden>
+        <div class="pane content">
+          <header class="tb" id="rbar"></header>
+          <div class="frow" id="rfilters"></div>
+          <div class="rbody" id="rbody"></div>
+        </div>
+        <aside id="rside" class="pane inspector" aria-label="地图范围内的回放" hidden></aside>
+      </section>
+
+      <section id="follows" class="view follows" aria-label="关注" hidden>
+        <div class="pane content">
+          <header class="tb" id="fbar"></header>
+          <div class="fbody" id="followsBody"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="player" class="player" role="dialog" aria-modal="true" aria-labelledby="playerTitle" hidden></div>
+
+  <dialog id="login" class="login" aria-labelledby="loginTitle">
+    <form method="dialog" id="loginForm">
+      <h2 id="loginTitle">管理员登录</h2>
+      <p>登录后可以关注摄像头、收藏或删除回放。</p>
+      <input id="pw" name="password" type="password" autocomplete="current-password" placeholder="密码" aria-label="密码" required>
+      <p class="err" id="loginErr" role="alert"></p>
+      <div class="row">
+        <button class="btn" type="button" value="cancel" id="loginCancel">取消</button>
+        <button class="btn primary" type="submit">登录</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

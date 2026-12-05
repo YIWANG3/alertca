@@ -1,0 +1,21 @@
+{
+  "video": "samples/2026-11-29_dusk_mtdisappointment-cam02.mp4",
+  "share": "samples/2026-11-29_dusk_mtdisappointment-cam02_1280w.mp4",
+  "poster": "samples/2026-11-29_dusk_mtdisappointment-cam02.jpg",
+  "camera": "Mt. Disappointment 2",
+  "start": "2026-11-29T17:07:25-08:00",
+  "end": "2026-11-29T17:27:36-08:00",
+  "peak_time": "2026-11-29T17:10:04-08:00",
+  "peak_score": 3.11,
+  "frames": 77,
+  "frames_total": 146,
+  "views": 12,
+  "cadence_s": 12.0,
+  "duration_s": 3.2,
+  "crop": [
+    51,
+    13,
+    1868,
+    1035
+  ]
+}

@@ -1,0 +1,29 @@
+services:
+  # The worker: discovery at every sunrise/sunset plus the all-day watch of followed
+  # cameras; records, renders, pushes. Shares the database (data/alertca.db) with `web`.
+  alertca:
+    build: .
+    restart: unless-stopped
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+      - ./data:/data
+    # Secrets (ALERTCA_TELEGRAM_BOT_TOKEN, ALERTCA_NTFY_URL, ANTHROPIC_API_KEY, ...) go in .env
+    env_file:
+      - path: .env
+        required: false
+
+  # Website + API: live map, follows, replays, admin login, on http://<server>:8080.
+  # Put HTTPS in front of it (Cloudflare Tunnel, Caddy, ...) before logging in over the internet.
+  web:
+    build: .
+    restart: unless-stopped
+    command: ["serve", "--host", "0.0.0.0", "--port", "8080"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config.toml:/config/config.toml:ro
+      - ./data:/data
+    # ALERTCA_ADMIN_PASSWORD (admin login) and ALERTCA_GOOGLE_MAPS_KEY (satellite basemap) go in .env
+    env_file:
+      - path: .env
+        required: false

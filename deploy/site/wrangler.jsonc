@@ -1,0 +1,21 @@
+// The website on Cloudflare Workers (free plan): web/ is served as static assets, and the
+// paths in run_worker_first go to the backend on the GCP server through Workers VPC, which
+// reaches it over the server's Cloudflare Tunnel (cloudflared service, no open ports).
+//   cd deploy/site && npx wrangler deploy
+{
+  "name": "alertca",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-04",
+  "workers_dev": true,
+  "assets": {
+    "directory": "../../web",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/strip/*", "/media/*", "/config.js"]
+  },
+  // `wrangler vpc service create alertca-backend --type http --tunnel-id <tunnel>
+  //   --ipv4 127.0.0.1 --http-port 8080`
+  "vpc_services": [
+    { "binding": "BACKEND", "service_id": "01a24236-1b56-7093-b3e9-842c68c77015" }
+  ],
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,126 @@
+# Copy to config.toml and edit. Anything left out falls back to the defaults in
+# alertca/config.py. Secrets can instead come from environment variables
+# (ALERTCA_TELEGRAM_BOT_TOKEN, ALERTCA_TELEGRAM_CHAT_ID, ALERTCA_NTFY_URL, ALERTCA_BARK_URL,
+# ANTHROPIC_API_KEY for the vision judge, ALERTCA_ADMIN_PASSWORD for the website's admin login).
+
+[general]
+data_dir = "data"                     # frames, videos, state (Docker overrides to /data)
+timezone = "America/Los_Angeles"
+home = [34.05, -118.25]               # [lat, lon] used to schedule sessions
+
+[cameras]
+ids = []                              # always record these, e.g. ["mtdisappointment-cam02"]; empty = scan
+scan_max = 250                        # sun-facing cameras watched through thumbnails (~200 qualify)
+promote_score = 3.0                   # thumbnail score that starts full 10-second recording
+max_per_event = 6                     # cameras recording at once (~160 MB each per window)
+replace_margin = 1.0                  # with all slots taken, beat the weakest recorder by this much
+min_record_minutes = 10               # ...which must have recorded at least this long
+backfill = 8                          # after each window, rebuild this many strong cameras that got no slot (0 = off)
+regions = []                          # e.g. ["LAC", "VNC", "ORC"]
+bbox = []                             # [min_lon, min_lat, max_lon, max_lat]
+min_elevation_m = 0                   # any height: the view decides
+az_tolerance_deg = 10                 # sun may sit this far outside the view
+one_per_site = true
+
+[schedule]
+events = ["sunrise", "sunset"]
+sunrise_window = [-40, 50]            # minutes relative to sunrise
+sunset_window = [-50, 30]             # the afterglow is over half an hour after sunset
+
+[record]
+poll_seconds = 240                    # the 10-second pool holds 30 min, so 4 min is plenty
+workers = 4
+keep_raw_days = 3                     # delete raw frames after this; videos are kept
+
+[render]
+fps = 24
+crf = 20
+share_width = 1280                    # 720p copy pushed in notifications (0 = push the master)
+share_crf = 25
+width = 1920
+height = 1080
+highlight_threshold = 4.5             # colour score (0-10) needed for a video when the judge is off
+pad_minutes = 4
+min_minutes = 8
+deflicker = true
+denoise = "hqdn3d=2:2:3:3"            # "" to disable
+always_render = false                 # true = also render calm windows
+
+[notify]
+live_threshold = 5.5                  # "happening now" alert
+macos = true                          # local notification when running on a Mac
+
+[notify.ntfy]
+url = ""                              # https://ntfy.sh/<long-random-topic>
+
+[notify.telegram]
+bot_token = ""
+chat_id = ""
+
+[notify.bark]
+url = ""                              # https://api.day.app/<device-key>
+
+[wide]
+# Wide 180° timelapses toward the sun, from the cameras that sweep 360° panoramas
+# (about a dozen, around LA and the high desert). Captured live: the site keeps no history.
+enabled = true
+max_sites = 6
+tiles = 3                             # 60° each
+width = 3840                          # output width; height follows
+hold = 0.3                            # seconds per sweep (crossfaded)
+min_seconds = 8
+
+[judge]
+# Vision-model check before a video or live alert, so a plain clear-sky glow doesn't
+# pass for 火烧云. Needs ANTHROPIC_API_KEY (in .env); without it, the colour score decides.
+# Through OpenRouter instead: put ANTHROPIC_BASE_URL=https://openrouter.ai/api and
+# ANTHROPIC_AUTH_TOKEN=<OpenRouter key> in .env and use OpenRouter model ids, e.g.
+# "anthropic/claude-haiku-5.5" (~$0.0004 per 3-frame judgement, ~$2/month all told).
+enabled = true
+model = "claude-opus-5-5"
+effort = "low"
+gate_score = 3.0                      # colour score that gets a window looked at
+min_drama = 6                         # judge rating (0-10) needed for a video / live alert
+promote_drama = 4                     # judge rating needed to start recording a camera
+triage_model = "claude-opus-5-5"      # the all-day watch of followed cameras (asked often;
+triage_effort = "low"                 #   "claude-haiku-5-5" costs ~1/40 as much)
+
+[follow]
+# Cameras followed on the website are watched all day. A thumbnail every check_minutes
+# (night_minutes after dark) feeds the day strip; the vision model is asked when colour
+# shows up, the view changes, or every ask_minutes. Recording starts at start_drama,
+# reaching back lead_minutes, and stops after calm_minutes below it. The finished
+# episode is kept if the final judge gives it keep_drama; otherwise it is deleted.
+check_minutes = 10
+night_minutes = 30
+ask_minutes = 60
+start_drama = 5
+lead_minutes = 20
+recheck_minutes = 15
+calm_minutes = 20
+max_hours = 3
+keep_drama = 6
+keep_strip_days = 14
+
+[web]
+session_days = 30                     # admin login lasts this long (password: ALERTCA_ADMIN_PASSWORD)
+
+[sweep]
+# Every evening: rate one region's cameras on the whole day and render the best as
+# daytime timelapses (全天扫描). The default box is the Bay Area (~240 cameras).
+enabled = false
+bbox = [36.75, -123.6, 39.0, -121.0]  # south, west, north, east
+high_elevation_m = 1800               # plus every camera this high anywhere (snow; ~150 more); 0 = off
+samples = 4                           # frames per camera sent to the judge
+min_drama = 7                         # at 6 dozens of plain fog/snow days pass; 7 keeps the best
+max_clips = 15                        # per day, one camera per site (a cap: the bar decides)
+min_hours = 4                         # shorter days of footage are dropped
+after_sunset_minutes = 40             # the sweep starts this long after sunset
+
+[storage]
+# Finished videos in Cloudflare R2. Also needs R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
+# (an R2 API token's S3 keys) in .env. Without them videos stay in data/videos.
+bucket = ""                           # e.g. "alertca-media"
+endpoint = ""                         # https://<account id>.r2.cloudflarestorage.com
+public_url = ""                       # the bucket's public URL; empty = this server's /media/
+keep_local = true                     # false: delete the local copies once uploaded
