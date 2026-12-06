@@ -463,6 +463,55 @@ function kv(label, value, id) {
   return value ? `<div><dt>${label}</dt><dd${id ? ` id="${id}"` : ""}>${value}</dd></div>` : "";
 }
 
+// ------------------------------------------------------------------ nearby cameras
+
+const SAME_SITE_KM = 0.15;  // closer than this: the same mast or roof
+const NEAR_SHOWN = 4;
+const NEAR_MAX_KM = 30;
+
+function kmBetween(a, b) {
+  const r = Math.PI / 180;
+  const h = Math.sin(((b.lat - a.lat) * r) / 2) ** 2
+    + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(((b.lon - a.lon) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(h));
+}
+
+/** Cameras near c, nearest first: every one at the same spot (a mast often carries two to
+ *  four, facing different ways, and their map arrows sit on top of each other), then the
+ *  nearest others that are online, up to NEAR_SHOWN in all. */
+function nearbyCams(c) {
+  const all = S.cams.filter((o) => o.id !== c.id)
+    .map((o) => ({ c: o, km: kmBetween(c, o) }))
+    .filter((x) => x.km <= NEAR_MAX_KM)
+    .sort((a, b) => a.km - b.km);
+  const same = all.filter((x) => x.km < SAME_SITE_KM);
+  const rest = all.filter((x) => x.km >= SAME_SITE_KM && !offline(x.c));
+  return [...same, ...rest.slice(0, Math.max(0, NEAR_SHOWN - same.length))];
+}
+
+const distLabel = (km) => (km < SAME_SITE_KM ? "同一位置"
+  : km < 1 ? `${Math.round(km * 100) * 10} 米`
+  : `${km < 10 ? km.toFixed(1) : Math.round(km)} 公里`);
+
+function nearCard({ c, km }) {
+  const off = offline(c);
+  const rec = recordingNow().some((x) => x.id === c.id);
+  const meta = [distLabel(km), c.az != null ? `朝${compass(c.az)}` : "", off ? "离线" : ""].filter(Boolean).join(" · ");
+  return `<a class="ccard${off ? " off" : ""}" href="#/cam/${encodeURIComponent(c.id)}">
+    <span class="thumb"><img loading="lazy" src="${latestThumb(c.id)}" alt="">${rec ? '<span class="rec-tag">录制中</span>' : ""}</span>
+    <span class="nm">${esc(c.name)}</span>
+    <span class="meta">${esc(meta)}</span>
+  </a>`;
+}
+
+function nearbyBox(c) {
+  const near = nearbyCams(c);
+  return near.length ? `<section class="isec">
+      <h3 class="isec-h">附近摄像头</h3>
+      <div class="hgrid">${near.map(nearCard).join("")}</div>
+    </section>` : "";
+}
+
 function renderCamPanel(c) {
   const p = $("#panel");
   const off = offline(c);
@@ -478,6 +527,7 @@ function renderCamPanel(c) {
         ${kv("视角", c.fov != null ? `${Math.round(c.fov)}°` : "")}
       </dl>
     </section>
+    ${nearbyBox(c)}
     <section class="isec" id="followBox">${followBox(c)}</section>
     <section class="isec">
       <h3 class="isec-h">历史回放 <span class="n" id="histN"></span></h3>
