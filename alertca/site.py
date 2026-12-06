@@ -109,10 +109,16 @@ def register_clip(cfg: dict, info: dict, source: str, job_id: int | None = None)
     """Store a freshly rendered video in the database (the replays list) and tag its
     sidecar, so a rebuild from sidecars keeps the source."""
     from . import db
+    side = media_dir(cfg) / f"{Path(info.get('video', '')).stem}.json"
+    try:                                       # the worker's periodic sync may have uploaded the
+        disk = json.loads(side.read_text())    # clip (and deleted the local files) since it rendered
+        info = {**info, **{k: disk[k] for k in ("stored", "poster_small") if k in disk}}
+    except (OSError, ValueError):
+        pass
     rec = clip_record(cfg, info, source, job_id)
     if rec is None:
+        log.warning("%s: no video to register", side.stem)
         return None
-    side = media_dir(cfg) / f"{rec['id']}.json"
     try:
         data = json.loads(side.read_text())
         data.update({"source": source, "job_id": job_id})
