@@ -43,38 +43,49 @@ FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5",
 IMAGE_WIDTH = 1024      # final judgement
 TRIAGE_WIDTH = 768      # the all-day watch: one frame, asked often
 
-SYSTEM = """\
+INTRO = """\
 You rate frames from ALERTCalifornia wildfire-watch webcams, at any time of day: around \
 sunrise and sunset, and through the day for cameras someone follows. A timelapse is kept, \
 and the viewer is pinged, only when the sky or the landscape is worth watching. Judge the \
 sky, the weather and the light, not image quality: these cameras are hazy, compressed, \
 and carry a burned-in logo and status bar; ignore those.
+"""
 
+CRITERIA = """\
 Categories:
 - fire_clouds: a large area of cloud lit vivid red, orange, pink or purple from below (火烧云).
 - colorful_clouds: some clouds catch colour, but patchy or muted.
 - clear_glow: warm glow along a clear horizon with no lit clouds.
 - cloud_sea: a sea of cloud or fog below the camera, seen from above.
 - storm: towering, shelf or storm clouds, virga, lightning.
-- fog: fog or low cloud drifting through the terrain.
-- rays: strong crepuscular or anticrepuscular rays.
+- fog: fog or low cloud drifting through visible terrain.
+- rays: strong atmospheric crepuscular or anticrepuscular rays (shafts of light through \
+cloud gaps or mist — NOT optical lens flare, starbursts or diffraction spikes from the sun).
 - rainbow: a rainbow.
 - snow: fresh snow on the terrain, or snow falling.
-- smoke: a smoke plume or wildfire smoke.
+- smoke: a distinct smoke plume or wildfire smoke over visible terrain (NOT a camera \
+immersed inside cloud or fog tinted red/orange/pink at sunrise or sunset).
 - plain: nothing notable (grey overcast, plain blue sky, flat midday light, dusk gloom).
-- obstructed: the view is blocked (fog or water on the lens, pointing at the ground, \
-too dark to see).
+- obstructed: the view is blocked or unusable — the camera is immersed inside cloud or fog \
+with no terrain or horizon visible (even if tinted vivid pink or orange), large solid \
+grey/black privacy-mask rectangles block part of the view, fog or water on the lens, \
+pointing at its own mast/equipment/ground, or too dark to see (rate 0-2).
 
 Drama, 0-10:
-- 0-2: nothing to see.
+- 0-2: nothing to see, or obstructed.
 - 3-4: pleasant but ordinary.
 - 5-6: nice; a viewer would glance at it.
 - 7-8: dramatic; worth stopping for.
 - 9-10: exceptional.
-A clear-sky glow without lit clouds is at most 5, however intense the colour. A cloud \
-sea, storm, fog, rays, rainbow or snow can score high without warm colour. Ordinary \
-daytime scenes (blue sky, scattered fair-weather clouds, haze) are 0-3.
+A clear-sky glow without lit clouds is at most 5, however intense the colour. The bare \
+sun, optical lens flare, dome glare or diffraction spikes are not lit clouds or rays: \
+rate what the sky and terrain show apart from the glare (a clear sky with strong sun \
+flare is still clear_glow, at most 4-5). A cloud sea, storm, fog, rays, rainbow or snow \
+can score high without warm colour. Ordinary daytime scenes (blue sky, scattered \
+fair-weather clouds, haze) are 0-3.
+"""
 
+SYSTEM = INTRO + "\n" + CRITERIA + """
 When several frames are given they come from the same camera, minutes apart unless the \
 context says they span the whole day; rate the best moment (for a whole day: the day as a \
 sped-up timelapse). caption_zh is a short Chinese phrase (at most 12 characters) naming what \
@@ -90,6 +101,49 @@ SCHEMA = {
     "required": ["category", "drama", "caption_zh"],
     "additionalProperties": False,
 }
+
+
+# Recording slots: every scanned camera worth a look, plus the ones recording, rated
+# together on numbered contact sheets in one call per scan.
+BATCH_SYSTEM = INTRO + """
+Each tile on these contact sheets is a different camera, numbered in its top-left \
+corner, all around the same sunrise or sunset right now. Only a few can be recorded, so \
+rate every tile on its own against the scale below: the ratings decide which cameras get \
+recorded. A tile showing the camera's own mast, tower, equipment, the ground or a blur \
+(the camera turned away while patrolling) is obstructed, 0-1. The sun itself, a lens \
+flare or a glare-washed sky is not lit clouds: rate what the sky shows apart from the sun.
+
+""" + CRITERIA + """
+Give one rating per tile number listed in the context."""
+
+BATCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "ratings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "tile": {"type": "integer"},
+                    "category": {"type": "string", "enum": list(CATEGORIES)},
+                    "drama": {"type": "integer"},
+                },
+                "required": ["tile", "category", "drama"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["ratings"],
+    "additionalProperties": False,
+}
+
+SHEET_WIDTH = 1280      # a contact sheet: 4 tiles of 320 px across
+
+
+@dataclass(frozen=True)
+class Rating:
+    category: str
+    drama: int
 
 
 @dataclass(frozen=True)
@@ -180,15 +234,59 @@ class Judge:
         return v
 
     def _call(self, images: list[np.ndarray | Path], context: str) -> Verdict | None:
-        blocks = []
-        for img in images:
-            data = _encode(img, self.width)
-            if data:
-                blocks.append({"type": "image",
-                               "source": {"type": "base64", "media_type": "image/jpeg", "data": data}})
+        blocks = _image_blocks(images, self.width)
         if not blocks:
             return None
-        blocks.append({"type": "text", "text": context})
+        got = self._send(blocks + [{"type": "text", "text": context}], SYSTEM, SCHEMA)
+        if got is None:
+            return None
+        d, resp = got
+        try:
+            v = Verdict(d["category"], max(0, min(10, int(d["drama"]))),
+                        str(d["caption_zh"]).strip()[:24], resp.model)
+        except (ValueError, KeyError, TypeError):
+            log.warning("judge returned unreadable output: %.200s", d)
+            return None
+        u = resp.usage
+        log.info("judge%s: %s %d/10 「%s」 (%s, %d in / %d out tokens)",
+                 "" if self.role == "final" else f" [{self.role}]", v.category, v.drama,
+                 v.caption, resp.model, u.input_tokens, u.output_tokens)
+        return v
+
+    def rate_tiles(self, sheets: list[np.ndarray], context: str, n: int) -> dict[int, Rating] | None:
+        """Rate n numbered tiles, each a different camera, laid out on one or more contact
+        sheets, in one call. {tile number: Rating}; None = no opinion (judge off or failed).
+        A failed or rejected batch never turns the judge off: the single-camera
+        judgements go on as before."""
+        if not self.enabled:
+            return None
+        blocks = _image_blocks(sheets, SHEET_WIDTH)
+        if not blocks:
+            return None
+        got = self._send(blocks + [{"type": "text", "text": context}], BATCH_SYSTEM, BATCH_SCHEMA,
+                         strict=False)
+        if got is None:
+            return None
+        d, resp = got
+        out: dict[int, Rating] = {}
+        try:
+            for r in d["ratings"]:
+                k = int(r["tile"])
+                if 1 <= k <= n and r["category"] in CATEGORIES:
+                    out[k] = Rating(r["category"], max(0, min(10, int(r["drama"]))))
+        except (ValueError, KeyError, TypeError):
+            log.warning("batch judge returned unreadable output: %.200s", d)
+            return None
+        u = resp.usage
+        log.info("batch judge: rated %d of %d tiles (%s, %d in / %d out tokens)", len(out), n,
+                 resp.model, u.input_tokens, u.output_tokens)
+        return out
+
+    def _send(self, blocks: list[dict], system: str, schema: dict,
+              strict: bool = True) -> tuple[dict, object] | None:
+        """One structured call. Returns (parsed JSON, response) or None. With strict, a key
+        that is rejected, a model that doesn't exist or a request the API refuses turns the
+        judge off for the run; without it they only fail this call."""
         model = self.model
         extra = {}
         if model in FALLBACK_MODELS:
@@ -198,10 +296,10 @@ class Judge:
             resp = self._client.beta.messages.create(
                 model=model,
                 max_tokens=4096,
-                system=SYSTEM,
+                system=system,
                 messages=[{"role": "user", "content": blocks}],
                 output_config={"effort": self.effort,
-                               "format": {"type": "json_schema", "schema": SCHEMA}},
+                               "format": {"type": "json_schema", "schema": schema}},
                 **extra,
             )
         except (a.AuthenticationError, a.PermissionDeniedError) as e:
@@ -211,7 +309,10 @@ class Judge:
             self._disable(f"model {model!r} not found")
             return None
         except a.BadRequestError as e:
-            self._disable(f"request rejected: {e.message}")
+            if strict:
+                self._disable(f"request rejected: {e.message}")
+            else:
+                log.warning("judge request rejected: %s", e.message)
             return None
         except a.APIStatusError as e:
             log.warning("judge call failed (%s), using the colour score", e.status_code)
@@ -230,17 +331,20 @@ class Judge:
             return None
         text = next((b.text for b in resp.content if b.type == "text"), "")
         try:
-            d = json.loads(text)
-            v = Verdict(d["category"], max(0, min(10, int(d["drama"]))),
-                        str(d["caption_zh"]).strip()[:24], resp.model)
-        except (ValueError, KeyError, TypeError):
+            return json.loads(text), resp
+        except ValueError:
             log.warning("judge returned unreadable output: %.200s", text)
             return None
-        u = resp.usage
-        log.info("judge%s: %s %d/10 「%s」 (%s, %d in / %d out tokens)",
-                 "" if self.role == "final" else f" [{self.role}]", v.category, v.drama,
-                 v.caption, resp.model, u.input_tokens, u.output_tokens)
-        return v
+
+
+def _image_blocks(images: list[np.ndarray | Path], width: int) -> list[dict]:
+    blocks = []
+    for img in images:
+        data = _encode(img, width)
+        if data:
+            blocks.append({"type": "image",
+                           "source": {"type": "base64", "media_type": "image/jpeg", "data": data}})
+    return blocks
 
 
 def _read_cache(path: Path) -> dict:

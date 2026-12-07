@@ -38,7 +38,7 @@ from .judge import Judge, Verdict, context_line
 from .notify import Notifier
 from .recorder import CamRecorder
 from .render import render_dir
-from .score import frame_metrics
+from .score import frame_metrics, is_privacy_masked
 from .site import media_dir, register_clip
 from .sun import solar_position
 
@@ -215,6 +215,8 @@ class FollowWatcher:
         if thumb is None:
             return
         m = frame_metrics(thumb)
+        masked = is_privacy_masked(m)
+        eff_score = 0.0 if masked else m["score"]
         sig = sky_signature(thumb)
         day = datetime.fromtimestamp(now, self.tz).strftime("%Y-%m-%d")
         tpath = self.strip / day / f"{int(now)}.jpg"
@@ -223,7 +225,7 @@ class FollowWatcher:
 
         verdict = None
         if self.f["all_day"] or self.episode is not None:
-            if self._should_ask(now, m["score"], sig, dark):
+            if (not masked or self.episode is not None) and self._should_ask(now, eff_score, sig, dark):
                 verdict = self._ask(now, sun_alt)
                 if verdict is not None:
                     self.asked_sig = sig
@@ -231,7 +233,7 @@ class FollowWatcher:
                 self.level, self.level_at = verdict.drama, now
             elif not self.ctx.triage.enabled:
                 # No vision model: the colour score stands in.
-                self.level = 10 if m["score"] >= self.cfg["cameras"]["promote_score"] else 0
+                self.level = 10 if eff_score >= self.cfg["cameras"]["promote_score"] else 0
                 self.level_at = now
             elif dark and now - self.level_at > self.fcfg["recheck_minutes"] * 60:
                 self.level, self.level_at = 0, now
@@ -267,6 +269,8 @@ class FollowWatcher:
         if img is None:
             return None
         self.asked_at = now
+        if is_privacy_masked(frame_metrics(img)):
+            return Verdict("obstructed", 0, "大块隐私打码", "rule")
         when = datetime.fromtimestamp(now, self.tz).strftime("%Y-%m-%d %H:%M")
         ctx = context_line(self.cam.name, when) + f" Sun altitude {sun_alt:.0f}°."
         return self.ctx.triage.judge([img], ctx)

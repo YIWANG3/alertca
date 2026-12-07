@@ -37,7 +37,7 @@ from . import api
 from .api import Camera
 from .judge import Judge, Verdict, context_line
 from .render import _gain_lut, _smooth, _stamp, exposure_gains, pick_segment
-from .score import frame_metrics, is_night_mode
+from .score import frame_metrics, is_night_mode, is_privacy_masked
 
 log = logging.getLogger(__name__)
 
@@ -434,7 +434,8 @@ def render_wide(wdir: Path, out_path: Path, cfg: dict, *, judge: Judge | None = 
     meta = json.loads((wdir / "meta.json").read_text())
     cam_name = meta["camera"]["name"]
     slots = meta["slots"]
-    sweeps = [s for s in list_sweeps(wdir, slots) if not is_night_mode(s.metrics)]
+    sweeps = [s for s in list_sweeps(wdir, slots)
+              if not is_night_mode(s.metrics) and not is_privacy_masked(s.metrics)]
     if len(sweeps) < MIN_SWEEPS:
         log.info("%s: only %d usable sweeps, skipping", wdir.name, len(sweeps))
         return None
@@ -444,7 +445,11 @@ def render_wide(wdir: Path, out_path: Path, cfg: dict, *, judge: Judge | None = 
         slots = [slots[len(slots) // 2]]
         log.info("%s: tiles repeat (camera stops at fewer headings), rendering slot %d alone",
                  wdir.name, slots[0])
-        sweeps = [s for s in list_sweeps(wdir, slots) if not is_night_mode(s.metrics)]
+        sweeps = [s for s in list_sweeps(wdir, slots)
+                  if not is_night_mode(s.metrics) and not is_privacy_masked(s.metrics)]
+        if len(sweeps) < MIN_SWEEPS:
+            log.info("%s: only %d usable sweeps on lone slot, skipping", wdir.name, len(sweeps))
+            return None
 
     use_judge = judge is not None and judge.enabled and not full
     gate = judge.gate_score if use_judge else rcfg["highlight_threshold"]
@@ -474,6 +479,9 @@ def render_wide(wdir: Path, out_path: Path, cfg: dict, *, judge: Judge | None = 
     #    per-tile gains (edge bands below the logo and above the status bar), smoothed in time
     n = len(slots)
     ref = seg[len(seg) // 2]
+    if any(is_privacy_masked(frame_metrics(_raw(p))) for p in ref.paths):
+        log.info("%s: wide tiles carry a privacy mask, skipping", wdir.name)
+        return None
     win = cv2.createHanningWindow((TILE_W // 2, (TILE_H - _BAR) // 2), cv2.CV_32F)
     ref_grads = [_ground_grad(_raw(p)) for p in ref.paths]
     shifts, gains = [], []

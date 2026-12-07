@@ -18,11 +18,11 @@ import numpy as np
 from . import api, db
 from .cameras import Pick, camera_window, select_cameras
 from .config import data_dir
-from .judge import Judge, context_line
+from .judge import Judge, Verdict, context_line
 from .notify import Notifier
 from .recorder import CamRecorder
 from .render import render_dir
-from .score import frame_metrics
+from .score import frame_metrics, is_privacy_masked
 from .site import build_index, iso, register_clip, write_live
 from .slots import Slots
 from .wide import WideRecorder, find_pano_cameras, render_wide, render_wide_session
@@ -85,15 +85,21 @@ class State:
         self.path.write_text(json.dumps(self.data, indent=2))
 
 
-def thumb_score(cam_id: str) -> float | None:
-    """Drama score of a camera's current 480x270 thumbnail (~25 KB)."""
+def thumb(cam_id: str) -> tuple[float, np.ndarray | None] | None:
+    """A camera's current 480x270 thumbnail (~25 KB) and its colour score (0 when a
+    large digital privacy mask blocks the view)."""
     try:
         data = api._request(api.latest_frame_url(cam_id, "thumb"), timeout=20)
     except Exception as e:
         log.debug("%s: thumb failed: %s", cam_id, e)
         return None
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-    return None if img is None else frame_metrics(img)["score"]
+    if img is None:
+        return None
+    m = frame_metrics(img)
+    if is_privacy_masked(m):
+        return (0.0, None)
+    return (m["score"], img)
 
 
 class Discovery:
@@ -165,16 +171,19 @@ class Discovery:
         if not self.pinned:
             live = [p for p in self.candidates if p.cam.id not in recorders
                     and p.start.timestamp() - 30 <= now <= p.end.timestamp()]
-            scores = list(pool.map(lambda p: thumb_score(p.cam.id), live))
+            got = list(pool.map(lambda p: thumb(p.cam.id), live))
+            offers = []
             with (self.sdir / "scan.jsonl").open("a") as fh:
-                for p, sc in zip(live, scores):
-                    if sc is not None:
-                        fh.write(json.dumps({"ts": int(now), "id": p.cam.id, "score": sc}) + "\n")
-            ranked = sorted(((sc, p) for p, sc in zip(live, scores) if sc is not None),
-                            key=lambda x: -x[0])
-            for sc, p in ranked:
-                self.thumbs[p.cam.id] = sc
-                slots.offer(p, sc, now)
+                for p, t in zip(live, got):
+                    if t is None:
+                        continue
+                    sc, img = t
+                    fh.write(json.dumps({"ts": int(now), "id": p.cam.id, "score": sc}) + "\n")
+                    self.thumbs[p.cam.id] = sc
+                    # keep the picture only for the ones that may go on the judge's sheets
+                    offers.append((p, sc, img if sc >= slots.promote_at else None))
+            del got
+            slots.scan(offers, now)
         for cid, r in recorders.items():
             self._job(cid, r.cam.name, self.session.kind, r.start_ts, r.end_ts, r.dir)
 
@@ -383,6 +392,8 @@ def _prejudge(cfg: dict, day: date, kind: str, sdir: Path, ids: list[str],
             return None
         if img is None:
             return None
+        if is_privacy_masked(frame_metrics(img)):
+            return Verdict("obstructed", 0, "大块隐私打码", "rule")
         cam = cams[cid]
         win = camera_window(cam, day, kind, cfg)
         ctx = context_line(cam.name, datetime.fromtimestamp(fts, tz).strftime("%Y-%m-%d %H:%M"),

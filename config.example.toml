@@ -13,7 +13,8 @@ ids = []                              # always record these, e.g. ["mtdisappoint
 scan_max = 250                        # sun-facing cameras watched through thumbnails (~200 qualify)
 promote_score = 3.0                   # thumbnail score that starts full 10-second recording
 max_per_event = 6                     # cameras recording at once (~160 MB each per window)
-replace_margin = 1.0                  # with all slots taken, beat the weakest recorder by this much
+replace_drama = 2                     # with all slots taken, be rated this much above the lowest-rated recorder
+replace_margin = 1.0                  # (without the judge: beat the weakest recorder's colour score by this much)
 min_record_minutes = 10               # ...which must have recorded at least this long
 backfill = 8                          # after each window, rebuild this many strong cameras that got no slot (0 = off)
 regions = []                          # e.g. ["LAC", "VNC", "ORC"]
@@ -33,7 +34,7 @@ workers = 4
 keep_raw_days = 3                     # delete raw frames after this; videos are kept
 
 [render]
-fps = 24
+fps = "auto"                          # or a number; "auto" = ~8 s of video at 12-24 fps (5-8 fps for backfills)
 crf = 20
 share_width = 1280                    # 720p copy pushed in notifications (0 = push the master)
 share_crf = 25

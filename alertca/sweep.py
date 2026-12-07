@@ -36,7 +36,7 @@ from . import api, db
 from .config import data_dir
 from .judge import Judge, Verdict
 from .render import render_dir
-from .score import frame_metrics
+from .score import frame_metrics, is_privacy_masked
 from .site import register_clip
 from .sun import sun_event
 
@@ -231,10 +231,20 @@ def judge_cameras(cfg: dict, day: date, lists: dict, judge: Judge, fetcher: _Fet
         if len(paths) < need:
             return None
         colour = 0.0
+        masked = 0
+        loaded = 0
         for p in paths:
             img = cv2.imread(str(p), cv2.IMREAD_REDUCED_COLOR_4)
             if img is not None:
-                colour = max(colour, float(frame_metrics(img)["score"]))
+                m = frame_metrics(img)
+                loaded += 1
+                if is_privacy_masked(m):
+                    masked += 1
+                else:
+                    colour = max(colour, float(m["score"]))
+        if loaded and masked * 2 >= loaded:
+            log.info("sweep: %s has a privacy mask, skipping", cam_id)
+            return None
         times = [datetime.fromtimestamp(int(p.stem), timezone.utc).astimezone(tz) for p in paths]
         v = judge.judge(paths, _context(entry["name"], day, times), cache=paths[0].parent / "judge.json")
         if v is None:

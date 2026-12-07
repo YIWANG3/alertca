@@ -29,9 +29,12 @@ DEFAULTS: dict[str, Any] = {
         # up to max_per_event at a time. (Ignored when ids is set: those always record.)
         "promote_score": 3.0,
         "max_per_event": 6,
-        # With every slot taken, a camera can take over the weakest recording camera's
-        # slot by beating its best score of the last 10 minutes by this much. The weakest
-        # camera must have recorded for at least min_record_minutes.
+        # With every slot taken, a camera can take over the lowest-rated recording camera's
+        # slot when the judge rates it this much higher (each scan rates them together)...
+        "replace_drama": 2,
+        # ...or, without the judge, when its colour score beats that camera's best score of
+        # the last 10 minutes by this much. The camera giving up its slot must have
+        # recorded for at least min_record_minutes.
         "replace_margin": 1.0,
         "min_record_minutes": 10,
         # After each sunrise/sunset, up to this many cameras that scored at least

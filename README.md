@@ -39,16 +39,28 @@ which are undocumented and may change.
    requests a window. What the view shows decides from there, not the camera's height. Until
    2026-12-04 it took only the 24 highest, all mountains above 1,600 m, which left out every Bay
    Area camera (Mission Peak, Mt. Hamilton, Loma Prieta).
-3. **Record.** A camera whose thumbnail scores at least `promote_score` is promoted to full recording,
-   up to `max_per_event` (6) at once.
-   - **Slot takeover:** when every slot is taken, a camera can take over the weakest recording
-     camera's slot if it beats that camera's best of the last 10 minutes by `replace_margin`. The
-     displaced camera keeps its frames, still gets rendered, and can come back later. Before
-     this, slots went first come, first served: on 2026-11-29, sunlit trees filled two of them and
-     two cloud seas that lit up later were never recorded.
-   - **Judge check:** with the judge on, a candidate's current frame is checked first. Below
-     `judge.promote_drama` (4) it stays out, and it is asked about again 10 minutes later.
-   - Every promotion and takeover is logged in `slots.json` in the session folder.
+3. **Record.** Up to `max_per_event` (6) cameras record at once. The judge decides which:
+   - **Rated together:** each scan, every camera whose thumbnail scores at least `promote_score`
+     (up to 24, best colour first) and every camera recording go on numbered contact sheets, and
+     the judge rates them all in one call. One rated `judge.promote_drama` (4) or more gets a
+     free slot.
+   - **Slot takeover:** when every slot is taken, a candidate takes over the lowest-rated
+     recording camera's slot if it is rated `replace_drama` (2) higher and that camera has
+     recorded `min_record_minutes` (10). The displaced camera keeps its frames, still gets
+     rendered, and can come back later. A camera rated below `promote_drama` stays off the
+     sheets for 10 minutes unless its colour score rises.
+   - **Why the judge, not the colour:** on 2026-12-06 the colour score handed the slots to the
+     sun. Glare and a bare sun disc read 6-9, fire clouds over Mt. Shasta 3-4, and the fire clouds
+     were saved only by the backfill. Patrolling cameras also won slots with one frame of their
+     own warm-lit mast. Before that, slots went first come, first served: on 2026-11-29, sunlit
+     trees filled two of them and two cloud seas that lit up later were never recorded.
+   - **Without the judge** (or when its call fails) the colour score decides: a candidate takes
+     over the weakest camera that has recorded 10 minutes if it beats that camera's best of the
+     last 10 minutes by `replace_margin`. A candidate's score is the median of its newest three
+     10-second frames, and a recording camera's best counts only scores the next frame held, so
+     one patrol frame doesn't win or hold a slot.
+   - Every promotion and takeover is logged in `slots.json` in the session folder, and every
+     rating in `rated.jsonl`.
    - **Backfill:** the site keeps 30 min of 10-second frames, so a promoted camera fills in from its
      window start and starting late loses nothing.
    - **Archive:** after that, 1080p frames are saved as they arrive, since the site only keeps
@@ -66,7 +78,10 @@ which are undocumented and may change.
    - **View grouping:** PTZ cameras patrol away every couple of minutes, so frames are grouped by view
      and only the main view is kept.
    - **Highlight:** the segment is picked from the smoothed score curve.
-   - **Whiteout check:** a camera inside a cloud or thick fog sees a flat grey or tan wall, and
+   - **Privacy-mask & whiteout check:** some cameras burn solid grey privacy-mask blocks over
+     nearby homes (Smith Ridge, Nichol Knob); views where those blocks cover 5% or more of
+     the scene (`PRIVACY_MASK_MAX` in `score.py`) are skipped during scanning and dropped at
+     render time (「画面有大块隐私打码」). A camera inside a cloud or thick fog sees a flat grey or tan wall, and
      the judge can still pass it on the few frames it sees (Bear Mtn. (Fresno), 2026-12-05).
      Each frame's scene detail (edge strength after a blur that hides noise) is ~2 there, ~3
      for a hazy view with just a ridge line, 6 and up for a clear one. A bright frame below

@@ -35,7 +35,7 @@ import cv2
 import numpy as np
 
 from .judge import Judge, Verdict, context_line
-from .score import bottom_bar_height, frame_metrics, is_night_mode, overlay_mask
+from .score import bottom_bar_height, frame_metrics, is_night_mode, is_privacy_masked, overlay_mask
 
 log = logging.getLogger(__name__)
 
@@ -144,6 +144,20 @@ def scene_detail(img: np.ndarray) -> float:
 
 def is_blank(f: "Frame") -> bool:
     return f.metrics.get("detail", 99.0) < WHITEOUT_DETAIL and f.metrics["luma"] >= WHITEOUT_MIN_LUMA
+
+
+def is_masked(f: "Frame") -> bool:
+    return is_privacy_masked(f.metrics)
+
+
+def _cadence(frames: list["Frame"]) -> float:
+    return float(np.median(np.diff([f.ts for f in frames]))) if len(frames) > 1 else 10.0
+
+
+def _sparse_rcfg(rcfg: dict, main: list["Frame"]) -> dict:
+    diffs = [d for d in np.diff([f.ts for f in main]) if d >= SPARSE_CADENCE_S]
+    mean_gap = float(np.mean(diffs)) if diffs else (main[-1].ts - main[0].ts) / max(1, len(main) - 1)
+    return {**rcfg, "min_minutes": max(rcfg["min_minutes"], SPARSE_MIN_FRAMES * mean_gap / 60)}
 
 
 def _grad(gray: np.ndarray, mask: np.ndarray, sigma: float = 1.0) -> np.ndarray:
@@ -303,7 +317,9 @@ def group_views(frames: list[Frame]) -> list[list[Frame]]:
         # mid-move (smeared, between presets): those frames would jump, so drop them.
         seen = np.bincount([f.pose for f in v["members"] if f.pose >= 0],
                            minlength=len(v["poses"]))
-        keep = [f for f in v["members"] if f.pose < 0 or seen[f.pose] > TRANSIT_MAX]
+        has_bars = sum(f.pose >= 0 for f in v["members"]) > len(v["members"]) // 2
+        keep = [f for f in v["members"]
+                if (f.pose >= 0 and seen[f.pose] > TRANSIT_MAX) or (not has_bars and f.pose < 0)]
         if len(keep) > len(v["members"]) // 2:
             out.append(keep)
         else:
@@ -784,13 +800,13 @@ def render_dir(frame_dir: Path, out_path: Path, cfg: dict, *, cam_name: str | No
         return None
 
     views = group_views(frames)
-    main = views[0]
+    main = next((v for v in views if len(v) >= MIN_FRAMES
+                 and sum(is_masked(f) for f in v) < WHITEOUT_MAX_SHARE * len(v)), views[0])
     log.info("%s: %d frames, %d views; main view keeps %d", frame_dir.name, len(frames),
              len(views), len(main))
-    main_cadence = float(np.median(np.diff([f.ts for f in main]))) if len(main) > 1 else 10.0
+    main_cadence = _cadence(main)
     if main_cadence >= SPARSE_CADENCE_S:
-        mean_gap = (main[-1].ts - main[0].ts) / max(1, len(main) - 1)
-        rcfg = {**rcfg, "min_minutes": max(rcfg["min_minutes"], SPARSE_MIN_FRAMES * mean_gap / 60)}
+        rcfg = _sparse_rcfg(rcfg, main)
     use_judge = judge is not None and judge.enabled and not full
     need = (judge.min_drama if judge is not None else 0) if min_drama is None else min_drama
     gate = judge.gate_score if use_judge else rcfg["highlight_threshold"]
@@ -807,6 +823,10 @@ def render_dir(frame_dir: Path, out_path: Path, cfg: dict, *, cam_name: str | No
             picked = None
     else:
         picked = pick_segment(main, {**rcfg, "highlight_threshold": gate}, full)
+        if (picked is not None and main_cadence < SPARSE_CADENCE_S
+                and _cadence(picked[0]) >= SPARSE_CADENCE_S):
+            rcfg = _sparse_rcfg(rcfg, main)
+            picked = pick_segment(main, {**rcfg, "highlight_threshold": gate}, full)
         if picked is not None and use_judge:
             seg, peak_i, peak = picked
             verdict = _judge_segment(judge, frame_dir, main, seg[peak_i].ts, cam_name, meta, tz)
@@ -826,6 +846,18 @@ def render_dir(frame_dir: Path, out_path: Path, cfg: dict, *, cam_name: str | No
             outcome["reason"] = f"色彩分低于 {gate:g}"
         return None
     seg, peak_i, peak = picked
+    masked = [is_masked(f) for f in seg]
+    if sum(masked) >= WHITEOUT_MAX_SHARE * len(seg):
+        pct = round(100 * float(np.median([f.metrics.get("mask", 0.0) for f, m in zip(seg, masked) if m])))
+        log.info("%s: %d of %d frames carry a privacy mask (~%d%%), skipping",
+                 frame_dir.name, sum(masked), len(seg), pct)
+        outcome["reason"] = f"画面有大块隐私打码（约 {pct}%）"
+        return None
+    if any(masked):
+        log.info("%s: left out %d privacy-masked frames of %d", frame_dir.name, sum(masked), len(seg))
+        peak_ts = seg[peak_i].ts
+        seg = [f for f, m in zip(seg, masked) if not m]
+        peak_i = min(range(len(seg)), key=lambda i: abs(seg[i].ts - peak_ts))
     blank = [is_blank(f) for f in seg]
     if sum(blank) >= WHITEOUT_MAX_SHARE * len(seg):
         log.info("%s: %d of %d frames blank (camera inside cloud or fog), skipping",
@@ -841,12 +873,15 @@ def render_dir(frame_dir: Path, out_path: Path, cfg: dict, *, cam_name: str | No
         log.info("%s: highlight has only %d frames, skipping", frame_dir.name, len(seg))
         return None
 
-    fps = fps or rcfg["fps"]
-    fps = auto_fps(len(seg), main_cadence) if fps == "auto" else int(fps)
+    cadence = _cadence(seg)
+    if fps is None:
+        cfg_fps = rcfg["fps"]
+        fps = auto_fps(len(seg), cadence) if (cfg_fps == "auto" or cadence >= SPARSE_CADENCE_S) else int(cfg_fps)
+    else:
+        fps = auto_fps(len(seg), cadence) if fps == "auto" else int(fps)
     ref = seg[len(seg) // 2]
     mask = static_mask(seg, ref)
     warps, means = align(seg, ref, mask)
-    cadence = float(np.median(np.diff([f.ts for f in seg]))) if len(seg) > 1 else 10.0
     gains = exposure_gains(means, cadence)
 
     full_img = cv2.imread(str(ref.path))
